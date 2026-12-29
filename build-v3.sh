@@ -6,6 +6,7 @@ trap 'rm -rf "$work"' EXIT
 sha=16777f5aebab6416430209444f1fd1b29e98349c
 curl -fsSL --retry 3 "https://codeload.github.com/chandanmhj/First_Reponder_v3/tar.gz/$sha" | tar -xz -C "$work" --strip-components=1
 cd "$work/frontend"
+sed -i "s/First Responder v2/First Responder V3/g" index.html src/pages/Splash.jsx
 npm ci --no-audit --no-fund
 mkdir -p public/media
 for f in ../backend/media/*.jpeg ../backend/media/*.mp4; do
