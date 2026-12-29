@@ -33,8 +33,53 @@ NEXT_RE = re.compile(r"(?:next(?: step)?|done(?:,? next(?: step)?)?|continue|go 
 CALL_REPORTED = re.compile(r"(?:(?:i|we)(?: have|'ve)? )?(?:already )?called (?:108|112|an ambulance)|(?:the )?ambulance is (?:coming|on the way)", re.I)
 NEG_RE = re.compile(r"\b(didn'?t work|did not work|not working|doesn'?t work|isn'?t working|no change|not helping|nothing happened|getting worse|still\s+\w+)\b", re.I)
 
+def _group_cards(cards):
+    """Bundle related instructions only after role, location and safety filtering."""
+    by_id = {c["id"]: c for c in cards}
+    skipped = set()
+
+    def group(anchor, *others, text=None):
+        ids = (anchor, *others)
+        if not all(key in by_id for key in ids):
+            return
+        parts = [by_id[key] for key in ids]
+        if any(p["not_worked"] or p["authored"] for p in parts):
+            return
+        first = parts[0]
+        first["source_label"] = " · ".join(dict.fromkeys(
+            citations.label(p["source"], p["page"]) for p in parts))
+        first["tags"] = list(dict.fromkeys(tag for p in parts for tag in p["tags"]))
+        first["text"] = text or " ".join(p["text"] for p in parts)
+        skipped.update(others)
+
+    if "heart_attack.03" in by_id:
+        # The cardiac AED request replaces the generic trauma equipment list.
+        if {"call_for_help.02", "heart_attack.02"} <= by_id.keys():
+            group("call_for_help.03", "call_for_help.02", "heart_attack.03", "heart_attack.02",
+                  text="Tell the dispatcher your exact location, what happened, how many people are hurt "
+                       "and whether they are breathing. Request an AED now. "
+                       + by_id["heart_attack.02"]["text"])
+        else:
+            group("heart_attack.02", "heart_attack.03")
+
+        # Put monitoring before background information, including for responders.
+        group("heart_attack.07", "heart_attack.01")
+        if {"heart_attack.06", "heart_attack.02"} <= by_id.keys():
+            cards.remove(by_id["heart_attack.06"])
+            cards.insert(cards.index(by_id["heart_attack.02"]) + 1, by_id["heart_attack.06"])
+        if "heart_attack.09" in by_id:
+            group("heart_attack.09", "safe_transfer.06",
+                  text=by_id["heart_attack.09"]["text"] + " Avoid blankets.")
+        group("heart_attack.08", "heart_attack.10")
+    else:
+        group("call_for_help.03", "call_for_help.02")
+
+    group("safe_transfer.01", "safe_transfer.02")
+    return [c for c in cards if c["id"] not in skipped]
+
+
 def _plan(steps, urgent):
-    """One source per card. Consolidate routine calls without dropping conditional warnings."""
+    """Consolidate routine calls without dropping conditional warnings."""
     cards = []
     reminder = urgent or any(s.id == "call_for_help.01" for s in steps)
     for step in steps:
@@ -60,6 +105,7 @@ def _plan(steps, urgent):
                 text = text.replace("Stop first, then call 108.", "Stop first.")
         card["text"] = text
         cards.append(card)
+    cards = _group_cards(cards)
     for index, card in enumerate(cards):
         card["index"], card["total"] = index, len(cards)
     return cards, reminder and not (cards and cards[0]["text"].startswith("Call 108"))
@@ -98,7 +144,7 @@ class ChatService:
             "type": "step",
             "step": {
                 **{k: step[k] for k in ("id", "index", "total", "text", "source", "page", "authored")},
-                "source_label": citations.label(step["source"], step["page"]),
+                "source_label": step.get("source_label") or citations.label(step["source"], step["page"]),
                 "unreviewed_note": disclaimers.UNREVIEWED if step["authored"] else None,
                 "media": self.media.resolve(step["id"]),
                 "next_media": self.media.resolve(state.steps[state.index + 1]["id"]) if not is_last else None,
