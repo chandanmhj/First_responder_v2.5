@@ -1,6 +1,6 @@
 [build]
   base = "frontend"
-  command = "bash ../build-v3.sh"
+  command = "bash build-v3.sh"
   publish = "dist"
 
 [build.environment]
