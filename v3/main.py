@@ -62,3 +62,23 @@ async def ready():
     await hospital_startup()
     await auth_startup()
     return {'status':'ready','version':'3'}
+
+
+if os.environ.get('VERCEL_ENV') == 'preview':
+    @app.get('/health/preview')
+    async def check_preview():
+        import secrets
+        import httpx
+        from shared.store import read, write, remove
+        key = 'checks/' + secrets.token_hex(12) + '.json'
+        await write(key, {'test':True})
+        try:
+            data = await read(key)
+        finally:
+            await remove([key])
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.get('https://api.groq.com/openai/v1/models',
+                                 headers={'Authorization': 'Bearer '+settings.groq_api_key})
+        models = {m['id'] for m in r.json().get('data', [])}
+        return {'storage':data == {'test':True},'text':settings.groq_text_model in models,
+                'vision':settings.groq_vision_model in models,'model_api':r.status_code}
