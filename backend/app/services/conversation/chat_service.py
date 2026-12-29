@@ -27,44 +27,43 @@ from .step_manager import ScenarioState
 
 log = logging.getLogger(__name__)
 FALLBACK_REPLIES = ["I did that. What next?", "I can't manage this step", "Something has changed"]
-# minimum hospital tier per emergency: 1 = primary, 2 = secondary (default), 3 = tertiary
-TIER_NEED = {"cardiac_arrest_adult": 3, "cardiac_arrest_child_infant": 3, "heart_attack": 3, "stroke": 3, "road_not_breathing_car": 3, "road_not_breathing_bike": 3,
-             "bleeding_severe": 3, "electric_shock": 3, "drowning": 3, "head_injury": 3, "chest_abdomen_injury": 3, "amputation": 3, "burns": 3,
-             "minor_wound": 1, "nosebleed": 1, "fever": 1, "panic_attack": 1, "fainting": 1, "insect_sting": 1, "fracture_sprain": 1,
-             "fall_or_machinery_trauma": 1, "infection_red_flags": 1, "high_blood_sugar": 1, "animal_bite": 1}
-
-
-def _tier_rank(h: dict) -> int:
-    t = str(h.get("tier", "")).lower()
-    return 3 if "tert" in t else 1 if "prim" in t else 2
-
-INTRO_URGENT = "Call 108 now (or ask someone to). I'll guide you step by step while help is on the way."
-ARRIVED_RE = re.compile(r"\b(help|ambulance|paramedics?|medics?)\s+(has\s+|have\s+|just\s+)?(arrived|reached|is here|are here)\b", re.I)
+INTRO_URGENT = "Call 108 now or ask someone nearby to call."
+ARRIVED_RE = re.compile(r"(?:the |an |our )?(?:help|ambulance|paramedics?|medics?)\s+(?:(?:has|have)\s+)?(?:just\s+)?(?:arrived|reached|is here|are here)(?: now)?[.!]*", re.I)
+NEXT_RE = re.compile(r"(?:next(?: step)?|done(?:,? next(?: step)?)?|continue|go on|i did that\. what next)[.!?]*", re.I)
+CALL_REPORTED = re.compile(r"(?:(?:i|we)(?: have|'ve)? )?(?:already )?called (?:108|112|an ambulance)|(?:the )?ambulance is (?:coming|on the way)", re.I)
 NEG_RE = re.compile(r"\b(didn'?t work|did not work|not working|doesn'?t work|isn'?t working|no change|not helping|nothing happened|getting worse|still\s+\w+)\b", re.I)
 
-def _club_steps(steps: list[dict], max_chars: int = 200, max_group: int = 3) -> list[dict]:
-    """Merge neighbouring steps into one card so the user sees fewer, fuller steps."""
-    out, group = [], []
+def _plan(steps, urgent):
+    """One source per card. Consolidate routine calls without dropping conditional warnings."""
+    cards = []
+    reminder = urgent or any(s.id == "call_for_help.01" for s in steps)
+    for step in steps:
+        card = step.to_dict()
+        text = card["text"]
+        if reminder:
+            if step.id in {"call_for_help.01", "amputation.01", "shock.03"}:
+                continue
+            if step.id == "heart_attack.03":
+                text = text.replace("Call 108 now and ask", "Ask").replace(
+                    "Call 108 now, or ask someone nearby to, and say", "Tell the dispatcher")
+            elif step.id == "stroke.03":
+                if text.startswith("Call 108 now, or ask someone nearby to."):
+                    continue
+                text = text.replace("Call 108 and go straight", "Go straight")
+            elif step.id == "chest_abdomen_injury.01":
+                text = text.removeprefix("Call 108. ")
+            elif step.id == "cpr_child_infant.01":
+                text = text.removesuffix(" Get someone to call 108.")
+            elif step.id == "drowning.01":
+                text = text.replace(" and call 108.", ".")
+            elif step.id == "hazard_vehicle_journey.03":
+                text = text.replace("Stop first, then call 108.", "Stop first.")
+        card["text"] = text
+        cards.append(card)
+    for index, card in enumerate(cards):
+        card["index"], card["total"] = index, len(cards)
+    return cards, reminder and not (cards and cards[0]["text"].startswith("Call 108"))
 
-    def flush():
-        if not group:
-            return
-        card = dict(group[0])
-        card["text"] = " ".join(s["text"].strip() for s in group)
-        if group[-1].get("not_worked"):
-            card["not_worked"] = group[-1]["not_worked"]
-        out.append(card)
-
-    for s in steps:
-        size = sum(len(g["text"]) for g in group) + len(s["text"])
-        if group and (len(group) >= max_group or size > max_chars):
-            flush()
-            group.clear()
-        group.append(s)
-    flush()
-    for i, s in enumerate(out):
-        s["index"], s["total"] = i, len(out)
-    return out
 
 @dataclass
 class ChatRequest:
@@ -138,19 +137,22 @@ class ChatService:
         return "\n".join(lines)
 
     def _hospital_prompt(self, state: ScenarioState, req: ChatRequest) -> dict:
-        """Popup data: the nearest hospital whose tier is enough for this emergency."""
-        lat, lon = req.lat or state.lat, req.lon or state.lon
+        """Use the full hospital list’s condition-aware ranking."""
+        lat, lon = (req.lat, req.lon) if req.lat is not None and req.lon is not None else (state.lat, state.lon)
         hosp = None
         if lat is not None and lon is not None:
             try:
-                res = self.hospitals.nearby(lat, lon, None, limit=40)["results"]
-                need = TIER_NEED.get(state.condition, 2)
-                ok = [h for h in res if _tier_rank(h) >= need] or res
-                hosp = min(ok, key=lambda h: h["distance_km"]) if ok else None
+                results = self.hospitals.nearby(lat, lon, state.condition)["results"]
+                hosp = results[0] if results else None
             except Exception:
                 hosp = None
         url = hosp["directions_url"] + "&travelmode=driving" if hosp else "https://www.google.com/maps/search/?api=1&query=nearest+hospital"
-        return {"type": "hospital_prompt", "text": "Before we start, you first need to contact the hospital.", "maps_url": url, "condition": state.condition,
+        note = "Emergency options. Hospital availability is unverified."
+        if hosp:
+            preferred = getattr(self.hospitals, "requirements", {}).get("conditions", {}).get(state.condition, {}).get("prefer", [])
+            if preferred and not set(preferred).intersection(hosp.get("capabilities", [])):
+                note = "Suggested by emergency status and distance. Specialty match unverified."
+        return {"type": "hospital_prompt", "text": note, "maps_url": url, "condition": state.condition,
                 "hospital": {"name": hosp["name"], "distance_km": hosp["distance_km"], "tier": hosp["tier"]} if hosp else None}
     
     def _start(self, user_id, session, state: ScenarioState, condition: str, location: str | None, role: str, for_self: bool,
@@ -158,7 +160,8 @@ class ChatService:
         cond_id = adjust_condition(condition, protocol)
         loc = valid_location(self.store, cond_id, location)
         steps = compose(self.store, cond_id, loc, role, for_self, self.s.show_authored_steps)
-        if not steps:
+        cards, opening = _plan(steps, urgent)
+        if not cards:
             return [{"type": "text", "text": "I don't have steps for that yet. Please call 108 or see a doctor."}]
         cond = self.store.conditions[cond_id]
         incident = self.repo.create_incident(user_id, {
@@ -168,12 +171,13 @@ class ChatService:
         state.status, state.condition, state.location = "active", cond_id, loc
         state.role, state.for_self, state.age_band, state.protocol = role, for_self, age_band, protocol
         state.incident_id, state.index = incident["id"], 0
-        state.steps = _club_steps([s.to_dict() for s in steps])
+        state.steps = cards
         state.lat, state.lon = req.lat, req.lon
         self._event(user_id, state, "scenario_started", {"title": cond.title, "text": cond.title})
-        self._event(user_id, state, "step_shown", {"step_id": steps[0].id, "step_text": steps[0].text})
+        self._event(user_id, state, "step_shown", {"step_id": cards[0]["id"], "step_text": cards[0]["text"]})
         head = intro or f"I'll guide you through: {cond.title}."
-        if urgent:
+        reported_call = any(CALL_REPORTED.fullmatch(part.strip()) for part in re.split(r"[,;.\n!]", req.message or ""))
+        if opening and not reported_call:
             head = f"{INTRO_URGENT}\n\n{head}"
         msgs = [{"type": "text", "text": head}]
         if cond.note:
@@ -192,7 +196,7 @@ class ChatService:
         ids = notify.parse_ids(profile.get("emergency_telegram_ids"))
         if not ids:
             return
-        lat, lon = req.lat or state.lat, req.lon or state.lon
+        lat, lon = (req.lat, req.lon) if req.lat is not None and req.lon is not None else (state.lat, state.lon)
         where = f"\nLocation: https://www.google.com/maps?q={lat},{lon}" if lat is not None and lon is not None else ""
         when = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M IST")
         msg = (f"EMERGENCY ALERT\n{profile.get('full_name') or 'Someone you know'} has started a first-aid emergency on First Responder: {title}."
@@ -259,7 +263,7 @@ class ChatService:
         need = self.store.conditions[state.condition].facility_requirements
         if state.incident_id:
             self.repo.update_incident(user_id, state.incident_id, {"status": "completed", "ended_at": now_iso()})
-        return [{"type": "text", "text": f"That's all the steps. Keep watching the person until help arrives, and call 108 if things get worse. You can still ask me anything about this emergency.\n\nBest place to go: {need}\n\nWhen paramedics arrive, type \"paramedics arrived\" and I'll prepare the handover report for them.",
+        return [{"type": "text", "text": f"That's all the steps. Keep watching the person. If their condition worsens, update emergency services on 108. You can still ask me anything about this emergency.\n\nBest place to go: {need}\n\nWhen paramedics arrive, type \"paramedics arrived\" and I'll prepare the handover report for them.",
                  "quick_replies": quick_replies.after_completion()}]
 
     def _not_worked(self, user_id, state: ScenarioState, history, said: str | None = None) -> list[dict]:
@@ -283,12 +287,12 @@ class ChatService:
         return [{"type": "text", "text": text, "citations": cites, "quick_replies": replies}]
 
     def _hospitals(self, user_id, state: ScenarioState, req: ChatRequest) -> list[dict]:
-        lat, lon = req.lat or state.lat, req.lon or state.lon
+        lat, lon = (req.lat, req.lon) if req.lat is not None and req.lon is not None else (state.lat, state.lon)
         if lat is None or lon is None:
-            return [{"type": "needs_location", "text": "Please allow location access so I can find hospitals near you. If you can't, call 108."}]
+            return [{"type": "needs_location", "text": "Please allow location access so I can find hospitals near you. You can continue the steps without sharing your location."}]
         out = self.hospitals.nearby(lat, lon, state.condition)
         self._event(user_id, state, "hospital_viewed", {"text": f"{len(out['results'])} hospitals"})
-        return [{"type": "hospitals", "hospitals": out["results"], "text": out["message"] or "Nearest suitable hospitals:",
+        return [{"type": "hospitals", "hospitals": out["results"], "text": out["message"] or "Hospital options by condition and distance:",
                  "need": self.store.conditions[state.condition].facility_requirements if state.condition else None}]
 
     def _report(self, user_id, state: ScenarioState) -> list[dict]:
@@ -325,7 +329,7 @@ class ChatService:
                 text = self.llm.chat([
                     {"role": "system", "content": "Suggest 3 short replies the person might tap next in a first-aid chat, specific to the answer just given: likely answers "
                                                   "to anything the assistant asked, or likely follow-up questions. First person, under 8 words each, all different. "
-                                                  "Write exactly 3 lines, one reply per line, with no numbering and no quotes."},
+                                                  "Never ask for call confirmation. Write exactly 3 lines, one reply per line, with no numbering and no quotes."},
                     {"role": "user", "content": f"Case notes:\n{case}\n\nPerson said: {question}\nAssistant answered: {answer[:700]}"},
                 ], temperature=0.3, max_tokens=80)
                 for line in text.splitlines():
@@ -399,10 +403,16 @@ class ChatService:
 
         if state.status == "ended":
             msgs = [{"type": "text", "text": "This chat has ended. Please start a new chat."}]
-        elif state.incident_id and req.action == "message" and ARRIVED_RE.search(text):
+        elif state.incident_id and req.action == "message" and ARRIVED_RE.fullmatch(text):
             msgs = self._handover(user_id, state)
-        elif req.action == "next":
+        elif req.action == "next" or (state.active and not image and req.action == "message" and NEXT_RE.fullmatch(text)):
             msgs = self._next(user_id, state)
+        elif state.active and not image and req.action == "message" and CALL_REPORTED.fullmatch(text.rstrip(".!")):
+            self._event(user_id, state, "note", {"text": text})
+            msgs = [self._step_msg(state)]
+        elif state.active and not image and req.action == "message" and re.fullmatch(r"ok(?:ay)?[.!]*", text, re.I):
+            # Acknowledgement alone is not evidence that a step was completed.
+            msgs = [self._step_msg(state)]
         elif req.action == "not_worked":
             msgs = self._not_worked(user_id, state, history)
         elif req.action == "hospitals":

@@ -2,7 +2,7 @@
 import re
 
 URGENT = re.compile(
-    r"(not breathing|stopped breathing|no pulse|unresponsive|unconscious|collapsed|choking|heavy bleeding|bleeding heavily|"
+    r"(cardiac arrest|not breathing|stopped breathing|no pulse|unresponsive|unconscious|collapsed|choking|heavy bleeding|severe bleeding|bleeding heavily|"
     r"snake|seizure|heart attack|chest pain|stroke|drowning|electrocut|severe allergic|anaphylaxis|not waking)", re.I)
 
 

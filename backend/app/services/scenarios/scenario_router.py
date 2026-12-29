@@ -8,12 +8,11 @@ from .loader import ScenarioStore
 
 # (condition id, keywords). More specific entries come first and score higher.
 KEYWORDS: list[tuple[str, list[str]]] = [
-    ("road_not_breathing_bike", ["bike", "scooter", "motorcycle", "helmet"]),  # combined with 'not breathing' below
     ("cardiac_arrest_adult", ["not breathing", "stopped breathing", "no pulse", "cardiac arrest", "collapsed", "unresponsive", "unconscious", "not responding", "not responsive", "lost consciousness", "lost consiousness", "lost conciousness", "heart stopped"]),
     ("heart_attack", ["heart attack", "chest pain", "chest tightness", "chest pressure", "pain in chest", "left arm pain"]),
     ("stroke", ["stroke", "face drooping", "slurred speech", "face is drooping", "arm weakness", "can't lift arm", "one side weak"]),
     ("choking_adult_child", ["choking", "choked", "something stuck in throat", "food stuck", "can't breathe and can't talk"]),
-    ("choking_infant", ["baby choking", "infant choking"]),
+    ("choking_infant", ["baby choking", "infant choking", "baby is choking", "infant is choking"]),
     ("choking_self", ["i am choking", "i'm choking", "choking alone"]),
     ("snake_bite", ["snake", "snakebite", "snake bite"]),
     ("scorpion_sting", ["scorpion"]),
@@ -46,7 +45,7 @@ KEYWORDS: list[tuple[str, list[str]]] = [
     ("infection_red_flags", ["infection", "pus", "spreading redness"]),
     ("road_car_conscious", ["car accident", "car crash", "road accident", "road crash", "vehicle accident"]),
     ("road_pedestrian", ["hit by a car", "hit by a vehicle", "pedestrian"]),
-    ("road_bike_helmet", ["bike accident", "scooter accident", "motorcycle accident", "fell off bike", "fell off his bike", "helmet"]),
+    ("road_bike_helmet", ["bike accident", "bike crash", "fell from bike", "fell from a bike", "fell off a bike", "scooter accident", "motorcycle accident", "fell off bike", "fell off his bike", "helmet"]),
     ("fall_or_machinery_trauma", ["fell from", "fall from height", "machine injury", "machinery", "crushed"]),
     ("railway_trauma", ["train accident", "railway accident", "hit by train"]),
 ]
@@ -86,7 +85,7 @@ class Route:
 
 def rule_based_match(text: str, store: ScenarioStore) -> Route:
     """Keyword routing. Fast, offline, and used as the fallback when no model is available."""
-    t = " " + text.lower() + " "
+    t = " " + " ".join(text.lower().replace("’", "'").split()) + " "
     best, best_score = None, 0.0
     for cid, words in KEYWORDS:
         if cid not in store.conditions:
@@ -98,13 +97,15 @@ def rule_based_match(text: str, store: ScenarioStore) -> Route:
                 best, best_score = cid, score
     # not breathing after a road accident
     breathing_stopped = any(_has(t, w) for w in ("not breathing", "stopped breathing", "unresponsive", "unconscious", "no pulse"))
-    road = any(_has(t, w) for w in ("accident", "crash", "hit by", "fell off"))
-    if breathing_stopped and road:
-        bike = any(_has(t, w) for w in ("bike", "scooter", "motorcycle", "helmet"))
+    road = any(_has(t, w) for w in ("accident", "crash", "hit by", "fell off", "fell from a bike", "fell from bike"))
+    normal_breathing = any(_has(t, w) for w in ("breathing normally", "breathing is normal")) and not any(
+        _has(t, w) for w in ("not breathing", "stopped breathing", "no pulse", "cardiac arrest", "gasping", "not sure", "abnormal", "breathing is not normal"))
+    if best == "cardiac_arrest_adult" and normal_breathing and not road and "unresponsive_unknown_cause" in store.conditions:
+        best = "unresponsive_unknown_cause"
+    elif breathing_stopped and road:
+        bike = any(_has(t, w) for w in ("bike", "biker", "scooter", "motorcycle", "helmet"))
         best = "road_not_breathing_bike" if bike else "road_not_breathing_car"
         best_score = max(best_score, 4)
-    elif best == "road_not_breathing_bike" and not breathing_stopped:
-        best = "road_bike_helmet"
     if best == "cardiac_arrest_adult" and any(_has(t, w) for w in ("water", "pool", "river", "lake", "sea", "pond", "drown")):
         best, best_score = "drowning", max(best_score, 3)
     if not best:

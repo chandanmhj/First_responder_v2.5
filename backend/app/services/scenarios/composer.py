@@ -69,6 +69,8 @@ def compose(store: ScenarioStore, condition_id: str, location_id: str, role: str
     """Build the step list for this user. Steps are filtered by role and by the condition's groups."""
     cond = store.conditions[condition_id]
     code = role_code(role, for_self)
+    if condition_id == "choking_self":
+        code = "S"  # This scenario has only self-help steps, even when the profile is a responder.
     if code == "S" and "S" not in cond.roles:
         code = "B"  # the patient cannot do this alone: show the helper version
     raw: list[Step] = []

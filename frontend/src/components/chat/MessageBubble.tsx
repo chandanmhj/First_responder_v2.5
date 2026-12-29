@@ -46,7 +46,7 @@ export function MessageBubble({ item, isLastWithActions, busy, onAction }: Props
     return (
       <div className="max-w-xl rounded-2xl rounded-bl-md border border-emergency-500/30 bg-white px-4 py-3 text-sm shadow-soft">
         <p className="font-semibold text-ink-950">{m.text}</p>
-        {m.hospital && <p className="mt-1 text-xs text-ink-500">Nearest: {m.hospital.name} ({m.hospital.distance_km} km)</p>}
+        {m.hospital && <p className="mt-1 text-xs text-ink-500">Suggested: {m.hospital.name} ({m.hospital.distance_km} km)</p>}
         <HospitalActions prompt={m} />
       </div>
     );

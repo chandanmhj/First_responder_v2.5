@@ -41,10 +41,11 @@ export function HospitalPopup({ prompt, incidentId, onClose }: { prompt: Prompt;
         <h2 className="px-6 font-display text-xl font-bold text-ink-950">{prompt.text}</h2>
         {prompt.hospital && (
           <p className="mt-2 text-sm text-ink-500">
-            Best match: {prompt.hospital.name} ({prompt.hospital.tier ? `${prompt.hospital.tier}, ` : ""}{prompt.hospital.distance_km} km)
+            Suggested: {prompt.hospital.name} ({prompt.hospital.tier ? `${prompt.hospital.tier}, ` : ""}{prompt.hospital.distance_km} km)
           </p>
         )}
         <HospitalActions prompt={prompt} incidentId={incidentId} onDone={onClose} />
+        <button type="button" onClick={onClose} className="mt-3 w-full rounded-xl py-3 text-sm font-semibold text-ink-800">Continue to first-aid steps</button>
       </div>
     </div>
   );

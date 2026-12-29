@@ -83,7 +83,7 @@ def convert(messages: list[dict], rev: int) -> tuple[list[dict], list[dict]]:
                 lines.append(f"• {h['name']} ({h['distance_km']} km)\n  {h['directions_url']}")
             text = "\n".join(lines)
         elif t == "hospital_prompt":
-            text = f"{m['text']}\n\nCall 108 now."
+            text = m["text"]
             if m.get("hospital"):
                 h = m["hospital"]
                 text += f"\nBest match: {h['name']} ({h.get('tier') or 'hospital'}, {h['distance_km']} km)"

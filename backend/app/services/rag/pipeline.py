@@ -83,11 +83,14 @@ class RagPipeline:
         u = understand_query(self.llm, question, step_text, condition_title, history, known, case_context)
         chunks = self.retrieve(u.query, condition, u.variants, u.topics)
         strong = any((c.relevance or 0.0) >= STRONG_RELEVANCE for c in chunks)
+        fallback = NO_ANSWER
+        if step_text and re.fullmatch(r"(?:what does (?:this|that) mean|please explain|explain (?:this|that)(?: step)?|why|how)[.!?]*", question.strip(), re.I):
+            fallback = "My guidelines do not answer that question. Please ask a medical professional."
         if not strong and should_abstain(chunks, self.min_overlap):
-            return RagAnswer(NO_ANSWER, [], True, chunks)
+            return RagAnswer(fallback, [], True, chunks)
         if not self.llm.ready:  # development without an API key: show the best passage
             top = chunks[0]
             return RagAnswer(top.text.split("\n", 1)[-1][:700], citations.from_chunks(chunks[:2]), False, chunks)
         msgs = build_messages(question, chunks, style, step_text, history, case_context)
         text = clip(clean_answer(self.llm.chat(msgs, temperature=0.1, max_tokens=500)))
-        return RagAnswer(text or NO_ANSWER, citations.from_chunks(chunks), not text, chunks)
+        return RagAnswer(text or fallback, citations.from_chunks(chunks), not text, chunks)
