@@ -1,11 +1,6 @@
 frontend
-backend
-/data/
 evaluation
 docs
-media
-supabase
-scripts
 **/__pycache__
 **/tests
 .git

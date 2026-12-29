@@ -1,11 +1,10 @@
 [build]
   base = "frontend"
-  command = "bash build-v3.sh"
+  command = "npm run build"
   publish = "dist"
 
 [build.environment]
-  NODE_VERSION = "22"
-  SECRETS_SCAN_OMIT_KEYS = "VITE_API_BASE_URL"
+  SECRETS_SCAN_OMIT_KEYS = "VITE_HCAPTCHA_SITE_KEY,VITE_SUPABASE_ANON_KEY,VITE_SUPABASE_URL,VITE_API_BASE_URL"
 
 [[redirects]]
   from = "/*"
