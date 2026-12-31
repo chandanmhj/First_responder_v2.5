@@ -1,5 +1,7 @@
 # First Responder
 
+Explore step-by-step first aid guidance, emergency scenarios and a retrieval-based assistant for bystanders. Call local emergency services in an emergency.
+
 Emergency first-aid guide: guideline-grounded RAG, 180+ scenarios, photo help, hands-free voice, hospital finder and ISBAR handover report.
 Final-year project and research paper basis.
 
